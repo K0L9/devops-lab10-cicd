@@ -1,0 +1,25 @@
+# Reguły alertów – widoczne w Prometheus UI (zakładka Alerts) i w Grafanie.
+groups:
+  - name: lab10
+    rules:
+      - alert: SerwisNiedostepny
+        expr: up{job="lab10-apps"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.component }} na {{ $labels.env }} nie odpowiada od 30 s"
+
+      - alert: NieudaneWdrozenie
+        expr: lab10_deployment_success == 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Ostatnie wdrożenie {{ $labels.component }} na {{ $labels.environment }} nie powiodło się"
+
+      - alert: DuzoBledow5xx
+        expr: |
+          (sum by (env, component) (rate(app_requests_total{status=~"5.."}[2m]))
+            or sum by (env, component) (rate(ms_requests_total{status=~"5.."}[2m]))) > 0.2
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.component }} na {{ $labels.env }}: ponad 0.2 błędów 5xx/s"

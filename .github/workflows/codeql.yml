@@ -1,0 +1,41 @@
+# =====================================================================
+#  SAST – GitHub CodeQL: analiza semantyczna kodu Python, JavaScript i samych workflow (actions).
+#  Wyniki: zakładka Security → Code scanning (razem z Bandit i Trivy z ci-cd.yml).
+# =====================================================================
+name: CodeQL (SAST)
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore: ["**.md", "screenshots/**", "sprawozdanie/**"]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: "17 3 * * 1"            # co poniedziałek – nowe reguły wykrywają też stare błędy
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: CodeQL – ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none            # języki interpretowane – bez kompilacji
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

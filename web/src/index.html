@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b5394">
+  <meta name="app-version" content="__APP_VERSION__">
+  <title>Lab10 – panel DevOps</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Lab10 – panel DevOps</h1>
+    <p class="meta">
+      frontend <b>__APP_VERSION__</b> · commit <code>__GIT_SHA__</code> ·
+      środowisko <b id="env">…</b> · stan systemu <span id="overall" class="badge">…</span>
+    </p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Stan komponentów</h2>
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <section class="two">
+      <div>
+        <h2>Notatki <small>(aplikacja monolityczna)</small></h2>
+        <form id="note-form">
+          <input id="note-text" maxlength="200" placeholder="Treść notatki" required>
+          <button>Dodaj</button>
+        </form>
+        <ul id="notes"></ul>
+      </div>
+
+      <div>
+        <h2>Zamówienie <small>(mikroserwisy)</small></h2>
+        <form id="order-form">
+          <input name="customer" placeholder="Imię i nazwisko" value="Jan Kowalski">
+          <input name="email" type="email" placeholder="e-mail" value="jan@example.com">
+          <input name="product" placeholder="Produkt" value="Klawiatura">
+          <input name="amount" type="number" step="0.01" min="0.01" placeholder="Kwota" value="149.99">
+          <button>Złóż zamówienie</button>
+        </form>
+        <p id="order-errors" class="error"></p>
+        <div id="order"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>DevOps · Laboratorium 10 · Mykola Koval (22887) · aplikację można zainstalować na telefonie (PWA)</footer>
+</body>
+</html>

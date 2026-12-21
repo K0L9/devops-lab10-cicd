@@ -1,0 +1,29 @@
+# Prometheus – co 10 s odczytuje metryki aplikacji z obu środowisk.
+# Adresy = nazwy kontenerów docker compose (<projekt>-<serwis>-1) w sieci lab10-monitoring.
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+rule_files: [alerts.yml]
+
+scrape_configs:
+  - job_name: lab10-apps
+    static_configs:
+      - targets: [lab10-test-monolith-1:5000]
+        labels: { env: test, component: monolith }
+      - targets: [lab10-test-orders-1:8000]
+        labels: { env: test, component: orders }
+      - targets: [lab10-test-payments-1:8000]
+        labels: { env: test, component: payments }
+      - targets: [lab10-prod-monolith-1:5000]
+        labels: { env: prod, component: monolith }
+      - targets: [lab10-prod-orders-1:8000]
+        labels: { env: prod, component: orders }
+      - targets: [lab10-prod-payments-1:8000]
+        labels: { env: prod, component: payments }
+
+  # informacje o wdrożeniach wysyłane przez scripts/deploy.ps1
+  - job_name: pushgateway
+    honor_labels: true             # zachowaj etykiety environment/component z Pushgateway
+    static_configs:
+      - targets: [pushgateway:9091]

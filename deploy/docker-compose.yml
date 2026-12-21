@@ -1,0 +1,155 @@
+# =====================================================================
+#  Lab10 – wdrożenie całego systemu (jeden plik dla środowisk CI / TEST / PROD)
+#
+#   web            – frontend PWA + bramka API (nginx)        -> jedyny port na hoście: ${WEB_PORT}
+#   monolith       – aplikacja monolityczna (Flask + gunicorn) + monolith-db (PostgreSQL)
+#   orders, payments, notifications – mikroserwisy + ms-db (PostgreSQL), redis, rabbitmq
+#
+#  Obrazy pochodzą z rejestru artefaktów GHCR – na serwerze NIC nie jest budowane.
+#  Wersję każdego typu aplikacji wybiera się osobno:
+#     MONOLITH_TAG, MICROSERVICES_TAG, WEB_TAG   (ustawia scripts/deploy.ps1 albo pipeline)
+#  Ustawienia środowiska (port, APP_ENV, TTL cache): deploy/env/<środowisko>.env
+#  Sekrety (DB_PASSWORD, RABBITMQ_PASSWORD) – tylko ze zmiennych środowiskowych
+#  (w pipeline z GitHub Environments secrets), nigdy z repozytorium.
+#
+#  Przykład:  docker compose -p lab10-test --env-file deploy/env/test.env -f deploy/docker-compose.yml up -d
+# =====================================================================
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-common: &common
+  restart: unless-stopped
+  logging: *logging
+  networks: [app]
+
+x-ms-env: &ms-env
+  APP_ENV: ${APP_ENV:?}
+  POSTGRES_USER: shop
+  POSTGRES_PASSWORD: ${DB_PASSWORD:?ustaw DB_PASSWORD}
+  DB_HOST: ms-db
+  REDIS_HOST: redis
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_DEFAULT_USER: shop
+  RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?ustaw RABBITMQ_PASSWORD}
+  CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+
+x-ms-health: &ms-health
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+  interval: 5s
+  timeout: 3s
+  retries: 6
+  start_period: 20s
+
+services:
+  # ------------------------------------------------------------ WEB (frontend + bramka)
+  web:
+    <<: *common
+    image: ${REGISTRY:-ghcr.io/k0l9/devops-lab10-cicd}/web:${WEB_TAG:?ustaw WEB_TAG}
+    ports: ["${WEB_PORT:?}:8080"]
+
+  # ------------------------------------------------------------ MONOLIT
+  monolith:
+    <<: *common
+    image: ${REGISTRY:-ghcr.io/k0l9/devops-lab10-cicd}/monolith:${MONOLITH_TAG:?ustaw MONOLITH_TAG}
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      DB_HOST: monolith-db
+      POSTGRES_DB: notes
+      POSTGRES_USER: notes
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?ustaw DB_PASSWORD}
+    depends_on:
+      monolith-db: { condition: service_healthy }
+    networks: [app, monitoring]          # monitoring: Prometheus czyta /metrics
+    # healthcheck zdefiniowany w obrazie (HEALTHCHECK w Dockerfile, etap prod)
+
+  monolith-db:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: notes
+      POSTGRES_USER: notes
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?ustaw DB_PASSWORD}
+    volumes: [monolith-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notes -d notes"]
+      interval: 3s
+      retries: 20
+
+  # ------------------------------------------------------------ MIKROSERWISY
+  orders:
+    <<: *common
+    image: ${REGISTRY:-ghcr.io/k0l9/devops-lab10-cicd}/orders:${MICROSERVICES_TAG:?ustaw MICROSERVICES_TAG}
+    environment: { <<: *ms-env, ORDERS_DB: orders }
+    depends_on: &ms-deps
+      ms-db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck: *ms-health
+    networks: [app, monitoring]
+
+  payments:
+    <<: *common
+    image: ${REGISTRY:-ghcr.io/k0l9/devops-lab10-cicd}/payments:${MICROSERVICES_TAG:?ustaw MICROSERVICES_TAG}
+    environment: { <<: *ms-env, PAYMENTS_DB: payments, ORDERS_URL: "http://orders:8000" }
+    depends_on: *ms-deps
+    healthcheck: *ms-health
+    networks: [app, monitoring]
+
+  notifications:
+    <<: *common
+    image: ${REGISTRY:-ghcr.io/k0l9/devops-lab10-cicd}/notifications:${MICROSERVICES_TAG:?ustaw MICROSERVICES_TAG}
+    environment: *ms-env
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+
+  ms-db:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?ustaw DB_PASSWORD}
+    volumes:
+      - ms-data:/var/lib/postgresql/data
+      - ../microservices/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # baza "payments"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d orders"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  rabbitmq:
+    <<: *common
+    image: rabbitmq:3.13-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: shop
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?ustaw RABBITMQ_PASSWORD}
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    healthcheck:
+      # check_port_connectivity = port AMQP naprawdę przyjmuje połączenia ("ping" zgłaszał gotowość za wcześnie)
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      retries: 20
+      start_period: 10s
+
+networks:
+  app: {}
+  monitoring:                     # wspólna sieć ze stosem Prometheus/Grafana (deploy/monitoring)
+    external: true
+    name: lab10-monitoring
+
+volumes:
+  monolith-data:
+  ms-data:
+  rabbit-data:

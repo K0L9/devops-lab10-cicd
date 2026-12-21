@@ -1,0 +1,566 @@
+# =====================================================================
+#  Lab10 – pełny pipeline CI/CD dla trzech typów aplikacji:
+#     monolith (Flask + PostgreSQL) · microservices (orders, payments, notifications) · web (PWA + nginx)
+#
+#   prepare ──► lint-sast ──► unit-tests ──► build ──► integration-tests ──► deploy-test ──► dast
+#   (zmiany,    (ruff,        (pytest,       (obrazy     (pobranie z GHCR,      (develop,          (OWASP ZAP)
+#    wersja)     Bandit)       node --test)   → GHCR)     cały system)           self-hosted)
+#                                               └──► image-scan (Trivy) ──┬──► deploy-prod (main, ręczna aprobata)
+#                                                                         └──► release (tag v*.*.*)
+#   notify (zawsze): podsumowanie + komentarz w issue „Status pipeline” (powiadomienie e-mail)
+#
+#  Gałęzie:  feature/* i PR – build + testy (bez wdrożenia)   develop – + wdrożenie TEST + DAST
+#            main – + wdrożenie PROD po aprobacie              tag v1.2.3 – obrazy 1.2.3/latest + GitHub Release
+#  Typy aplikacji: budowane i wdrażane są tylko te, których kod się zmienił (dorny/paths-filter).
+# =====================================================================
+name: CI/CD
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "hotfix/**"]
+    tags: ["v*.*.*"]
+    paths-ignore: ["**.md", "screenshots/**", "sprawozdanie/**", ".github/workflows/codeql.yml", ".github/workflows/rollback.yml"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:                 # wdrożenie „ręczne” z zakładki Actions (przycisk Run workflow)
+    inputs:
+      environment:
+        description: "Środowisko docelowe (none = tylko build i testy)"
+        type: choice
+        options: [none, test, prod]
+        default: none
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/k0l9/devops-lab10-cicd     # GitHub Packages (GHCR) – repozytorium artefaktów
+
+jobs:
+  # ================================================================== PREPARE
+  prepare:
+    name: Przygotowanie (zmiany, wersja, cel)
+    runs-on: ubuntu-latest
+    outputs:
+      monolith: ${{ steps.what.outputs.monolith }}
+      microservices: ${{ steps.what.outputs.microservices }}
+      web: ${{ steps.what.outputs.web }}
+      components: ${{ steps.what.outputs.components }}
+      images: ${{ steps.what.outputs.images }}
+      version: ${{ steps.version.outputs.version }}
+      target: ${{ steps.target.outputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+
+      - name: Wykrycie zmienionych typów aplikacji
+        uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            monolith: ["monolith/**"]
+            microservices: ["microservices/**"]
+            web: ["web/**"]
+
+      - name: Co budujemy
+        id: what
+        run: |
+          # tag wersji i ręczne uruchomienie -> budujemy wszystkie typy aplikacji
+          all=false
+          [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]] && all=true
+          mono=${{ steps.filter.outputs.monolith }}; ms=${{ steps.filter.outputs.microservices }}; web=${{ steps.filter.outputs.web }}
+          $all && { mono=true; ms=true; web=true; }
+          comps='[]'; images='[]'
+          add_c() { comps=$(jq -c --arg c "$1" '. + [$c]' <<< "$comps"); }
+          add_i() { images=$(jq -c --arg i "$1" --arg ctx "$2" --arg c "$3" --arg t "$4" --arg s "$5" \
+                      '. + [{image:$i, context:$ctx, component:$c, target:$t, service:$s}]' <<< "$images"); }
+          if $mono; then add_c monolith; add_i monolith monolith monolith prod ""; fi
+          if $ms; then add_c microservices; for s in orders payments notifications; do add_i "$s" microservices microservices "" "$s"; done; fi
+          if $web; then add_c web; add_i web web web "" ""; fi
+          { echo "monolith=$mono"; echo "microservices=$ms"; echo "web=$web"
+            echo "components=$comps"; echo "images=$images"; } >> "$GITHUB_OUTPUT"
+          echo "### Zmienione typy aplikacji: \`$comps\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wersja (semver)
+        id: version
+        run: |
+          base=$(cat VERSION)                      # np. 1.0.0
+          case "$GITHUB_REF" in
+            refs/tags/v*)       v="${GITHUB_REF_NAME#v}" ;;                         # 1.0.0
+            refs/heads/main)    v="$base-rc.$GITHUB_RUN_NUMBER" ;;                  # 1.0.0-rc.17
+            refs/heads/develop) v="$base-dev.$GITHUB_RUN_NUMBER" ;;                 # 1.0.0-dev.17
+            refs/pull/*)        v="$base-pr${{ github.event.number }}.$GITHUB_RUN_NUMBER" ;;
+            *)                  v="$base-$(echo "$GITHUB_REF_NAME" | tr -c 'a-zA-Z0-9\n' '-' | cut -c1-30).$GITHUB_RUN_NUMBER" ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "### Wersja: \`$v\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Środowisko docelowe
+        id: target
+        run: |
+          t=none
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then t="${{ inputs.environment }}"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/develop" ]]; then t=test
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then t=prod
+          fi
+          echo "target=$t" >> "$GITHUB_OUTPUT"
+          echo "### Wdrożenie: \`$t\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ================================================================== LINT + SAST
+  lint-sast:
+    name: Lint + SAST (ruff, Bandit, lint JS)
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write          # wyniki Bandit -> zakładka Security (code scanning)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install ruff==0.17.7 "bandit[sarif]==1.9.4"
+
+      - name: ruff (lint Python)
+        run: ruff check monolith microservices tests scripts --output-format github
+
+      - name: Bandit (SAST Python) – błąd przy problemie MEDIUM lub wyższym
+        run: |
+          bandit -r monolith/app microservices/services scripts -f sarif -o bandit.sarif --exit-zero
+          bandit -r monolith/app microservices/services scripts --severity-level medium --confidence-level medium
+
+      - name: Wyniki Bandit -> GitHub code scanning
+        if: always() && hashFiles('bandit.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with: { sarif_file: bandit.sarif, category: bandit }
+
+      - uses: actions/setup-node@v7
+        with: { node-version: "20" }
+      - name: Lint frontendu
+        working-directory: web
+        run: npm run lint
+
+  # ================================================================== TESTY JEDNOSTKOWE
+  unit-tests:
+    name: Testy jednostkowe – ${{ matrix.component }}
+    needs: prepare
+    if: needs.prepare.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.prepare.outputs.components) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v7
+        if: matrix.component == 'web'
+        with: { node-version: "20" }
+      - name: Testy (${{ matrix.component }})
+        run: |
+          mkdir -p reports
+          case "${{ matrix.component }}" in
+            monolith|microservices)
+              pip install -q -r ${{ matrix.component }}/requirements-dev.txt
+              (cd ${{ matrix.component }} && pytest -v --junitxml=../reports/${{ matrix.component }}-unit.xml) ;;
+            web)
+              (cd web && mkdir -p reports && npm test) && cp web/reports/web-unit.xml reports/ ;;
+          esac
+      - name: Podsumowanie
+        if: always()
+        run: python scripts/junit_summary.py "Testy jednostkowe – ${{ matrix.component }}" reports/*.xml >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "unit-${{ matrix.component }}", path: reports/ }
+
+  # ================================================================== BUILD + PUBLIKACJA ARTEFAKTÓW
+  build:
+    name: Build ${{ matrix.image }} → GHCR
+    needs: [prepare, lint-sast, unit-tests]
+    if: needs.prepare.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write                 # docker push do ghcr.io
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tagi i etykiety obrazu (wersjonowanie)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ matrix.image }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ needs.prepare.outputs.version }}
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.title=lab10-${{ matrix.image }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            lab10.component=${{ matrix.component }}
+
+      - name: docker build + push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          build-args: |
+            APP_VERSION=${{ needs.prepare.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+            SERVICE=${{ matrix.service }}
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Podsumowanie
+        run: |
+          {
+            echo "### Obraz ${{ matrix.image }} opublikowany w GHCR"
+            echo "digest: \`${{ steps.push.outputs.digest }}\`"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # dodatkowy artefakt dla aplikacji webowej: statyczna paczka (do GitHub Release / CDN)
+      - name: Paczka web-dist
+        if: matrix.image == 'web'
+        working-directory: web
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          GIT_SHA: ${{ github.sha }}
+        run: npm run build && tar -czf ../web-dist-$APP_VERSION.tar.gz -C dist .
+      - uses: actions/upload-artifact@v7
+        if: matrix.image == 'web'
+        with:
+          name: web-dist
+          path: web-dist-*.tar.gz
+          retention-days: 30
+
+  # ================================================================== TESTY INTEGRACYJNE (artefakty z GHCR)
+  integration-tests:
+    name: Testy integracyjne (obrazy z GHCR)
+    needs: [prepare, build]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      monolith: ${{ steps.tags.outputs.monolith }}
+      microservices: ${{ steps.tags.outputs.microservices }}
+      web: ${{ steps.tags.outputs.web }}
+    env:
+      COMPOSE: docker compose -p lab10-ci --env-file deploy/env/ci.env -f deploy/docker-compose.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wybór wersji + docker pull z rejestru artefaktów
+        id: tags
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BRANCH_TAG: ${{ github.base_ref || github.ref_name }}
+          CHANGED_MONOLITH: ${{ needs.prepare.outputs.monolith }}
+          CHANGED_MICROSERVICES: ${{ needs.prepare.outputs.microservices }}
+          CHANGED_WEB: ${{ needs.prepare.outputs.web }}
+        run: BRANCH_TAG="${BRANCH_TAG//\//-}" ./scripts/resolve-tags.sh
+
+      - name: Start całego systemu (docker compose up --wait)
+        env:
+          MONOLITH_TAG: ${{ steps.tags.outputs.monolith }}
+          MICROSERVICES_TAG: ${{ steps.tags.outputs.microservices }}
+          WEB_TAG: ${{ steps.tags.outputs.web }}
+        run: |
+          docker network create lab10-monitoring
+          # jednorazowe hasła – środowisko istnieje tylko w czasie tego joba
+          export DB_PASSWORD=$(openssl rand -hex 16) RABBITMQ_PASSWORD=$(openssl rand -hex 16)
+          $COMPOSE up -d --wait --pull missing
+          $COMPOSE ps
+
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: pytest – testy integracyjne przez bramkę
+        env:
+          BASE_URL: http://localhost:8130
+          EXPECTED_MONOLITH: ${{ steps.tags.outputs.monolith }}
+          EXPECTED_MICROSERVICES: ${{ steps.tags.outputs.microservices }}
+          EXPECTED_WEB: ${{ steps.tags.outputs.web }}
+        run: |
+          pip install -q -r tests/integration/requirements.txt
+          mkdir -p reports
+          cd tests && pytest -v --junitxml=../reports/integration.xml
+      - name: Podsumowanie
+        if: always()
+        run: python scripts/junit_summary.py "Testy integracyjne" reports/*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Logi (przy błędzie)
+        if: failure()
+        run: DB_PASSWORD=x RABBITMQ_PASSWORD=x MONOLITH_TAG=x MICROSERVICES_TAG=x WEB_TAG=x $COMPOSE logs --tail 50
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: integration-report, path: reports/ }
+
+  # ================================================================== SKAN OBRAZÓW (Trivy)
+  image-scan:
+    name: Trivy – ${{ matrix.image }}
+    needs: [prepare, build]
+    if: ${{ !failure() && !cancelled() && needs.prepare.outputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.images) }}
+    env:
+      IMAGE: ghcr.io/k0l9/devops-lab10-cicd/${{ matrix.image }}:${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # akcja przypięta do commita (nie do tagu) – ochrona przed podmianą tagu w łańcuchu dostaw
+      - name: Trivy – raport SARIF (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: sarif
+          output: trivy.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('trivy.sarif') != ''
+        with: { sarif_file: trivy.sarif, category: "trivy-${{ matrix.image }}" }
+      - name: Trivy – bramka jakości (CRITICAL z dostępną poprawką = błąd)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          output: trivy.txt
+          skip-setup-trivy: true
+      - name: Wynik
+        run: |
+          cat trivy.txt
+          { echo "### Trivy: ${{ matrix.image }}"; echo '```'; head -c 6000 trivy.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qE 'CRITICAL: [1-9]' trivy.txt; then echo "::error::Krytyczne podatności w obrazie"; exit 1; fi
+
+  # ================================================================== DEPLOY: TEST
+  deploy-test:
+    name: Deploy → TEST (automatycznie)
+    needs: [prepare, integration-tests, image-scan]
+    if: ${{ !failure() && !cancelled() && needs.prepare.outputs.target == 'test' }}
+    runs-on: [self-hosted, windows, lab10]
+    environment:
+      name: test
+      url: http://localhost:8110
+    concurrency: { group: deploy-test, cancel-in-progress: false }
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run: { shell: pwsh }
+    outputs:
+      deployed: ${{ steps.deploy.outputs.deployed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: deploy.ps1 (health-check, obserwacja, automatyczny rollback)
+        id: deploy
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+        run: >
+          ./scripts/deploy.ps1 -Environment test -Reason "pipeline #${{ github.run_number }}"
+          -Monolith "${{ needs.integration-tests.outputs.monolith }}"
+          -Microservices "${{ needs.integration-tests.outputs.microservices }}"
+          -Web "${{ needs.integration-tests.outputs.web }}"
+      - name: Smoke test – testy integracyjne na środowisku TEST
+        id: smoke
+        env:
+          BASE_URL: http://localhost:8110
+        run: |
+          python -m venv $env:RUNNER_TEMP\smoke
+          & $env:RUNNER_TEMP\smoke\Scripts\pip.exe install -q -r tests/integration/requirements.txt
+          Set-Location tests
+          & $env:RUNNER_TEMP\smoke\Scripts\python.exe -m pytest -q -p no:cacheprovider
+      - name: Rollback po nieudanym smoke-teście
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+        run: ./scripts/rollback.ps1 -Environment test -Component all
+      - name: Stan środowiska
+        if: always()
+        run: ./scripts/status.ps1 -Environment test
+
+  # ================================================================== DAST (OWASP ZAP)
+  dast:
+    name: DAST – OWASP ZAP baseline (TEST)
+    needs: deploy-test
+    if: ${{ !failure() && !cancelled() && needs.deploy-test.result == 'success' }}
+    runs-on: [self-hosted, windows, lab10]
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v7
+      - name: ZAP baseline scan → http://localhost:8110
+        run: |
+          New-Item -ItemType Directory -Force zap | Out-Null
+          Copy-Item .github/zap-rules.tsv zap/
+          # -c reguły (FAIL/WARN/IGNORE), -I = ostrzeżenia nie przerywają pipeline, FAIL – tak
+          docker run --rm -v "${PWD}/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable `
+            zap-baseline.py -t http://host.docker.internal:8110 -c zap-rules.tsv -I `
+            -r zap-report.html -J zap-report.json -w zap-report.md
+          $code = $LASTEXITCODE
+          Get-Content zap/zap-report.md -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: zap-report, path: zap/zap-report.* }
+
+  # ================================================================== DEPLOY: PROD
+  deploy-prod:
+    name: Deploy → PROD (po aprobacie)
+    needs: [prepare, integration-tests, image-scan]
+    if: ${{ !failure() && !cancelled() && needs.prepare.outputs.target == 'prod' }}
+    runs-on: [self-hosted, windows, lab10]
+    environment:
+      name: production                 # reguła ochrony: wymagana aprobata (required reviewers)
+      url: http://localhost:8120
+    concurrency: { group: deploy-prod, cancel-in-progress: false }
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run: { shell: pwsh }
+    outputs:
+      deployed: ${{ steps.deploy.outputs.deployed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: deploy.ps1 (health-check, obserwacja, automatyczny rollback)
+        id: deploy
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+        run: >
+          ./scripts/deploy.ps1 -Environment prod -WatchSec 45 -Reason "pipeline #${{ github.run_number }}"
+          -Monolith "${{ needs.integration-tests.outputs.monolith }}"
+          -Microservices "${{ needs.integration-tests.outputs.microservices }}"
+          -Web "${{ needs.integration-tests.outputs.web }}"
+      - name: Stan środowiska
+        if: always()
+        run: ./scripts/status.ps1 -Environment prod
+
+  # ================================================================== RELEASE (tag v*.*.*)
+  release:
+    name: GitHub Release
+    needs: [prepare, integration-tests, image-scan]
+    if: ${{ !failure() && !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: web-dist }
+      - name: Paczka wdrożeniowa (compose + skrypty)
+        run: tar -czf lab10-deploy-${{ needs.prepare.outputs.version }}.tar.gz deploy scripts tests/integration VERSION
+      - uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: |
+            web-dist-*.tar.gz
+            lab10-deploy-*.tar.gz
+          body: |
+            ## Obrazy Docker (GHCR) – wersja ${{ needs.prepare.outputs.version }}
+            ```
+            docker pull ${{ env.REGISTRY }}/monolith:${{ needs.prepare.outputs.version }}
+            docker pull ${{ env.REGISTRY }}/orders:${{ needs.prepare.outputs.version }}
+            docker pull ${{ env.REGISTRY }}/payments:${{ needs.prepare.outputs.version }}
+            docker pull ${{ env.REGISTRY }}/notifications:${{ needs.prepare.outputs.version }}
+            docker pull ${{ env.REGISTRY }}/web:${{ needs.prepare.outputs.version }}
+            ```
+            Wdrożenie tej wersji: Actions → „Rollback / wdrożenie wersji” → version = `${{ needs.prepare.outputs.version }}`
+
+  # ================================================================== POWIADOMIENIA
+  notify:
+    name: Powiadomienie o wyniku
+    needs: [prepare, lint-sast, unit-tests, build, integration-tests, image-scan, deploy-test, dast, deploy-prod, release]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Podsumowanie + komentarz w issue „Status pipeline” (e-mail do obserwujących)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || 'uruchomienie ręczne' }}
+          RESULTS: |
+            | etap | wynik |
+            |---|---|
+            | lint + SAST (ruff, Bandit) | ${{ needs.lint-sast.result }} |
+            | testy jednostkowe | ${{ needs.unit-tests.result }} |
+            | build → GHCR | ${{ needs.build.result }} |
+            | testy integracyjne | ${{ needs.integration-tests.result }} |
+            | skan obrazów (Trivy) | ${{ needs.image-scan.result }} |
+            | deploy TEST | ${{ needs.deploy-test.result }} ${{ needs.deploy-test.outputs.deployed }} |
+            | DAST (ZAP) | ${{ needs.dast.result }} |
+            | deploy PROD | ${{ needs.deploy-prod.result }} ${{ needs.deploy-prod.outputs.deployed }} |
+            | release | ${{ needs.release.result }} |
+
+            Wersje: monolith `${{ needs.integration-tests.outputs.monolith }}`, microservices `${{ needs.integration-tests.outputs.microservices }}`, web `${{ needs.integration-tests.outputs.web }}`
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            status="❌ NIEUDANY"; else status="✅ OK"; fi
+          body="$(printf '## %s – pipeline %s (%s)\n\nCommit: %s – %s\nAutor: %s\nPrzebieg: %s\n\n%s\n' \
+            "$status" "${{ needs.prepare.outputs.version }}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" \
+            "${COMMIT_MSG%%$'\n'*}" "$GITHUB_ACTOR" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$RESULTS")"
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"
+          issue=$(gh issue list --state open --search "Status pipeline in:title" --json number -q '.[0].number')
+          if [[ -z "$issue" ]]; then
+            issue=$(gh issue create --title "Status pipeline" \
+              --body "Automatyczne powiadomienia z pipeline CI/CD (job notify)." | grep -o '[0-9]*$')
+          fi
+          gh issue comment "$issue" --body "$body"
+          [[ "$status" == "✅ OK" ]] || exit 1

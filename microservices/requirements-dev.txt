@@ -1,0 +1,5 @@
+# Zależności do testów jednostkowych wszystkich mikroserwisów (CI: job "unit-tests")
+-r services/orders/requirements.txt
+-r services/payments/requirements.txt
+-r services/notifications/requirements.txt
+pytest==8.3.4

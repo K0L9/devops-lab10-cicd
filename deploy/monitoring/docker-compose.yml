@@ -1,0 +1,54 @@
+# =====================================================================
+#  Monitoring wdrożeń i aplikacji (wspólny dla TEST i PROD)
+#    prometheus  :9095 – zbiera /metrics monolitu i mikroserwisów obu środowisk + reguły alertów
+#    pushgateway :9096 – tu scripts/deploy.ps1 wysyła informację o każdym wdrożeniu/rollbacku
+#    grafana     :3005 – dashboard "Lab10 – wdrożenia" (dostęp anonimowy tylko do odczytu)
+#
+#  Start:  docker network create lab10-monitoring   (jeśli jeszcze nie istnieje)
+#          docker compose -p lab10-monitoring -f deploy/monitoring/docker-compose.yml up -d
+#  Hasło admina Grafany: GRAFANA_ADMIN_PASSWORD w deploy/monitoring/.env (poza gitem)
+# =====================================================================
+services:
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["9095:9090"]
+    restart: unless-stopped
+    networks: [monitoring]
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.0
+    ports: ["9096:9091"]
+    restart: unless-stopped
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?ustaw GRAFANA_ADMIN_PASSWORD w deploy/monitoring/.env}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # podgląd dashboardu bez logowania (rola Viewer)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/lab10.json
+      GF_USERS_DEFAULT_LANGUAGE: pl-PL
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["3005:3000"]
+    restart: unless-stopped
+    networks: [monitoring]
+
+networks:
+  monitoring:                       # ta sama sieć, do której dołączają kontenery środowisk TEST/PROD
+    external: true                  # tworzy ją scripts/deploy.ps1 albo: docker network create lab10-monitoring
+    name: lab10-monitoring
+
+volumes:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,79 @@
+# =====================================================================
+#  Rollback / wdrożenie wybranej wersji – uruchamiany ręcznie (Actions → Run workflow).
+#
+#   version puste  -> powrót do poprzedniej UDANEJ wersji z historii wdrożeń (rollback)
+#   version podane -> wdrożenie dokładnie tej wersji z GHCR (np. 1.0.0 z GitHub Release)
+#  Działa osobno dla każdego typu aplikacji (monolith / microservices / web) albo dla wszystkich.
+#  PROD wymaga tej samej aprobaty co zwykłe wdrożenie (environment "production").
+# =====================================================================
+name: Rollback / wdrożenie wersji
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Środowisko"
+        type: choice
+        options: [test, prod]
+      component:
+        description: "Typ aplikacji"
+        type: choice
+        options: [all, monolith, microservices, web]
+      version:
+        description: "Wersja (puste = poprzednia udana)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: ${{ inputs.version && 'Wdrożenie' || 'Rollback' }} ${{ inputs.component }} → ${{ inputs.environment }}
+    runs-on: [self-hosted, windows, lab10]
+    environment:
+      name: ${{ inputs.environment == 'prod' && 'production' || 'test' }}
+      url: ${{ inputs.environment == 'prod' && 'http://localhost:8120' || 'http://localhost:8110' }}
+    concurrency: { group: "deploy-${{ inputs.environment }}", cancel-in-progress: false }
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: rollback.ps1
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: ./scripts/rollback.ps1 -Environment ${{ inputs.environment }} -Component ${{ inputs.component }} -Version "$env:VERSION_INPUT"
+      - name: Stan środowiska
+        if: always()
+        run: ./scripts/status.ps1 -Environment ${{ inputs.environment }}
+
+  notify:
+    name: Powiadomienie
+    needs: rollback
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "${{ needs.rollback.result }}" == "success" ]] && s="✅" || s="❌"
+          what="${{ inputs.version && format('wdrożenie wersji {0}', inputs.version) || 'rollback do poprzedniej wersji' }}"
+          body="## $s ${what} – ${{ inputs.component }} → ${{ inputs.environment }}
+          Uruchomił: $GITHUB_ACTOR · $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"
+          issue=$(gh issue list --state open --search "Status pipeline in:title" --json number -q '.[0].number')
+          [[ -n "$issue" ]] && gh issue comment "$issue" --body "$body"
+          [[ "$s" == "✅" ]]

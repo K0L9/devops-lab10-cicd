@@ -1,0 +1,24 @@
+# Sekrety – nigdy do repozytorium
+.env
+*.env.local
+deploy/monitoring/.env
+# Python / Node
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+node_modules/
+web/dist/
+web/reports/
+# Artefakty i raporty (trafiają do GitHub Actions artifacts / Release, nie do gita)
+dist/
+reports/
+zap/
+# LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk

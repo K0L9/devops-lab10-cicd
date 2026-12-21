@@ -1,0 +1,9 @@
+# Reguły OWASP ZAP baseline: <id reguły><TAB><IGNORE|WARN|FAIL><TAB><opis>
+# FAIL = znalezisko przerywa pipeline (nagłówki bezpieczeństwa, które bramka nginx MUSI wysyłać).
+10020	FAIL	(Missing Anti-clickjacking Header – X-Frame-Options / frame-ancestors)
+10021	FAIL	(X-Content-Type-Options Header Missing)
+10038	FAIL	(Content Security Policy Header Not Set)
+10036	FAIL	(Server Leaks Version Information via Server header)
+10049	IGNORE	(Storable and Cacheable Content – celowo: statyczne pliki PWA)
+10027	IGNORE	(Information Disclosure – Suspicious Comments – komentarze w kodzie JS frontendu)
+10109	IGNORE	(Modern Web Application – informacja, nie podatność)
