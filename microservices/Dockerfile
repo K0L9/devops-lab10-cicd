@@ -23,7 +23,7 @@ LABEL org.opencontainers.image.title="lab10-${SERVICE}" \
       org.opencontainers.image.revision="${GIT_SHA}"
 WORKDIR /srv
 COPY services/${SERVICE}/requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+RUN pip install --upgrade "pip>=26.2" && pip install -r /tmp/requirements.txt
 COPY services/common ./common
 COPY services/${SERVICE} ./${SERVICE}
 RUN useradd --uid 1000 --create-home app

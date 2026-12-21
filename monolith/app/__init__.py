@@ -50,10 +50,14 @@ def create_app(config: dict | None = None) -> Flask:
     @app.after_request
     def _log_request(response):
         ms = (time.perf_counter() - g.get("start", time.perf_counter())) * 1000
-        REQUEST_COUNT.labels(request.method, request.path, response.status_code).inc()
-        if request.path != "/metrics":
-            log.info("%s %s -> %s (%.1f ms)", request.method, request.path,
-                     response.status_code, ms)
+        # etykieta = szablon trasy (np. /api/notes), nie surowa ścieżka – inaczej każdy
+        # losowy URL tworzyłby nową serię w Prometheusie
+        route = request.url_rule.rule if request.url_rule else "other"
+        REQUEST_COUNT.labels(request.method, route, response.status_code).inc()
+        if route != "/metrics":
+            # ścieżka pochodzi od użytkownika -> neutralizujemy \r\n (CodeQL py/log-injection)
+            path = request.path.replace("\r", "\\r").replace("\n", "\\n")
+            log.info("%s %s -> %s (%.1f ms)", request.method, path, response.status_code, ms)
         return response
 
     # W testach jednostkowych nie łączymy się z bazą.

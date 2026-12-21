@@ -20,6 +20,8 @@ ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+# aktualny pip w venv (Trivy: stary pip 25.0 miał podatności HIGH)
+RUN pip install --upgrade "pip>=26.2"
 WORKDIR /build
 # Najpierw tylko pliki zależności -> warstwa z pakietami jest cache'owana,
 # dopóki requirements.txt się nie zmieni (zmiana kodu nie reinstaluje pakietów).
@@ -44,7 +46,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 LABEL org.opencontainers.image.title="lab10-monolith" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}"
-RUN useradd --create-home --uid 1000 appuser
+# pip systemowy obrazu python:slim też aktualizujemy (skaner widzi go w /usr/local)
+RUN pip install --no-cache-dir --upgrade "pip>=26.2" && useradd --create-home --uid 1000 appuser
 WORKDIR /srv
 EXPOSE 5000
 

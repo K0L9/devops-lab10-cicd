@@ -38,6 +38,12 @@ def retry(fn, what: str, attempts: int = 30, delay: float = 2.0):
     raise RuntimeError(f"{what} niedostępny po {attempts} próbach")
 
 
+def clean(value) -> str:
+    """Tekst od użytkownika do logów: zamiana znaków nowej linii, żeby nie dało się
+    dopisać fałszywych wpisów do logu (CodeQL py/log-injection, CWE-117)."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 def pg_conninfo(dbname_env: str) -> str:
     return (
         f"host={env('DB_HOST', 'postgres')} port={env('DB_PORT', '5432')} "

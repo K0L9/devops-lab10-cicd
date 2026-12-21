@@ -54,7 +54,7 @@ jobs:
         with: { fetch-depth: 0 }
 
       - name: Wykrycie zmienionych typów aplikacji
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
         id: filter
         with:
           filters: |
@@ -188,8 +188,8 @@ jobs:
         include: ${{ fromJSON(needs.prepare.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069   # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -197,7 +197,7 @@ jobs:
 
       - name: Tagi i etykiety obrazu (wersjonowanie)
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302   # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ matrix.image }}
           flavor: latest=false
@@ -216,7 +216,7 @@ jobs:
 
       - name: docker build + push
         id: push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc   # v7.4.0
         with:
           context: ${{ matrix.context }}
           target: ${{ matrix.target }}
@@ -273,7 +273,7 @@ jobs:
       COMPOSE: docker compose -p lab10-ci --env-file deploy/env/ci.env -f deploy/docker-compose.yml
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -341,7 +341,7 @@ jobs:
       IMAGE: ghcr.io/k0l9/devops-lab10-cicd/${{ matrix.image }}:${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -393,7 +393,7 @@ jobs:
       deployed: ${{ steps.deploy.outputs.deployed }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -471,7 +471,7 @@ jobs:
       deployed: ${{ steps.deploy.outputs.deployed }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -504,7 +504,7 @@ jobs:
         with: { name: web-dist }
       - name: Paczka wdrożeniowa (compose + skrypty)
         run: tar -czf lab10-deploy-${{ needs.prepare.outputs.version }}.tar.gz deploy scripts tests/integration VERSION
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3   # v3.1.0
         with:
           generate_release_notes: true
           files: |

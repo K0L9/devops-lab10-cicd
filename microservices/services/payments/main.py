@@ -15,7 +15,7 @@ import requests
 from flask import Flask, jsonify, request
 from waitress import serve
 
-from common.config import env, pg_conninfo, retry, setup_logging
+from common.config import clean, env, pg_conninfo, retry, setup_logging
 from common.metrics import instrument, version_info
 
 SERVICE = "payments"
@@ -79,7 +79,7 @@ def create_payment():
             (order_id, amount, method, status)).fetchone()
     payment = to_dict(row)
     log.info("Płatność #%d za zamówienie #%d: %s (%.2f zł, %s)",
-             payment["id"], order_id, status.upper(), amount, method)
+             payment["id"], order_id, status.upper(), amount, clean(method))
 
     # 4. aktualizacja statusu zamówienia
     new_status = "paid" if status == "completed" else "payment_failed"

@@ -19,7 +19,7 @@ from flask import Flask, jsonify, request
 from waitress import serve
 
 from common import rabbit
-from common.config import env, pg_conninfo, retry, setup_logging
+from common.config import clean, env, pg_conninfo, retry, setup_logging
 from common.metrics import instrument, version_info
 
 SERVICE = "orders"
@@ -96,7 +96,7 @@ def create_order():
     order = row_to_dict(row)
     cache_store(order)
     log.info("Nowe zamówienie #%d (%s, %.2f zł) – zapisane w bazie i w cache (TTL %ds)",
-             order["id"], product, amount, CACHE_TTL)
+             order["id"], clean(product), amount, CACHE_TTL)
 
     event = {"event": "order_created", "order_id": order["id"], "customer": customer,
              "email": email, "product": product, "amount": amount, "timestamp": now()}
@@ -134,7 +134,7 @@ def change_status(order_id: int):
         return jsonify({"error": "nie ma takiego zamówienia"}), 404
     order = row_to_dict(row)
     cache.delete(cache_key(order_id))           # unieważnienie cache – następny odczyt pobierze świeże dane
-    log.info("Zamówienie #%d: status -> %s (cache unieważniony)", order_id, status)
+    log.info("Zamówienie #%d: status -> %s (cache unieważniony)", order_id, clean(status))
     rabbit.publish({"event": "order_status_changed", "order_id": order_id, "status": status,
                     "customer": order["customer"], "email": order["email"],
                     "amount": order["amount"], "timestamp": now()})
