@@ -134,7 +134,7 @@ jobs:
         with: { sarif_file: bandit.sarif, category: bandit }
 
       - uses: actions/setup-node@v7
-        with: { node-version: "20" }
+        with: { node-version: "24" }
       - name: Lint frontendu
         working-directory: web
         run: npm run lint
@@ -155,7 +155,7 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/setup-node@v7
         if: matrix.component == 'web'
-        with: { node-version: "20" }
+        with: { node-version: "24" }
       - name: Testy (${{ matrix.component }})
         run: |
           mkdir -p reports
@@ -287,7 +287,7 @@ jobs:
           CHANGED_MONOLITH: ${{ needs.prepare.outputs.monolith }}
           CHANGED_MICROSERVICES: ${{ needs.prepare.outputs.microservices }}
           CHANGED_WEB: ${{ needs.prepare.outputs.web }}
-        run: BRANCH_TAG="${BRANCH_TAG//\//-}" ./scripts/resolve-tags.sh
+        run: BRANCH_TAG="${BRANCH_TAG//\//-}" bash scripts/resolve-tags.sh
 
       - name: Start całego systemu (docker compose up --wait)
         env:

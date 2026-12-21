@@ -4,10 +4,10 @@
   "description": "Lab10 – panel webowy (PWA, instalowalny na telefonie) dla monolitu i mikroserwisów",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=24" },
   "scripts": {
     "lint": "node scripts/lint.mjs",
-    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/web-unit.xml test/",
+    "test": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/web-unit.xml \"test/**/*.test.mjs\"",
     "build": "node scripts/build.mjs"
   }
 }
