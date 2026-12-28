@@ -29,7 +29,7 @@
     <section class="two">
       <div>
         <h2>Notatki <small>(aplikacja monolityczna)</small></h2>
-        <form id="note-form">
+        <form id="note-form" method="post">
           <input id="note-text" maxlength="200" placeholder="Treść notatki" required>
           <button>Dodaj</button>
         </form>
@@ -38,7 +38,7 @@
 
       <div>
         <h2>Zamówienie <small>(mikroserwisy)</small></h2>
-        <form id="order-form">
+        <form id="order-form" method="post">
           <input name="customer" placeholder="Imię i nazwisko" value="Jan Kowalski">
           <input name="email" type="email" placeholder="e-mail" value="jan@example.com">
           <input name="product" placeholder="Produkt" value="Klawiatura">
