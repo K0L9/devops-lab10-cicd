@@ -81,3 +81,14 @@ Monitoring: Grafana http://localhost:3005 (dashboard „Lab10 – wdrożenia i a
    - Akcje są przypięte do SHA, `GITHUB_TOKEN` ma minimalne uprawnienia (`packages: read` przy deploy).
    - Kontenery działają jako zwykły użytkownik, bez pip w obrazie.
    - Nagłówki bezpieczeństwa są w nginx.
+
+## Ponowne uruchomienie środowiska (np. przed obroną)
+Kontenery są zatrzymane (`docker compose stop`), dane i obrazy zostały. Przy włączonym Docker Desktop:
+```powershell
+docker compose -p lab10-monitoring start
+docker compose -p lab10-test start
+docker compose -p lab10-prod start
+# runner GitHub Actions (potrzebny tylko, gdy pipeline ma wdrażać):
+Start-Process C:\Users\koval\devops-labs\actions-runner-lab10\run.cmd -WorkingDirectory C:\Users\koval\devops-labs\actions-runner-lab10 -WindowStyle Minimized
+```
+Sprawdzenie: http://localhost:8120 (PROD), http://localhost:8110 (TEST), Grafana http://localhost:3005, `pwsh scripts/status.ps1 -Environment prod`.
