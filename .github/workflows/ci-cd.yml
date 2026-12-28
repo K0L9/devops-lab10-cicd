@@ -428,7 +428,7 @@ jobs:
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
           foreach ($c in $env:DEPLOYED.Split(",")) {
-              ./scripts/rollback.ps1 -Environment test -Component $c
+              ./scripts/rollback.ps1 -Environment test -Component $c -MarkFailed
           }
       - name: Stan środowiska
         if: always()
