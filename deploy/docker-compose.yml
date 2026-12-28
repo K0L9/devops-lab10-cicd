@@ -137,8 +137,10 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?ustaw RABBITMQ_PASSWORD}
     volumes: [rabbit-data:/var/lib/rabbitmq]
     healthcheck:
-      # check_port_connectivity = port AMQP naprawdę przyjmuje połączenia ("ping" zgłaszał gotowość za wcześnie)
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # check_port_connectivity = port AMQP naprawdę przyjmuje połączenia ("ping" zgłaszał gotowość za wcześnie).
+      # su-exec rabbitmq: healthcheck uruchamiany jako root tworzył przy pustym wolumenie plik .erlang.cookie
+      # z właścicielem root, zanim zrobił to serwer -> serwer padał z "eacces" (pierwsze wdrożenie PROD).
+      test: ["CMD", "su-exec", "rabbitmq", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 5s
       retries: 20
       start_period: 10s
