@@ -69,9 +69,11 @@ function Set-TagVariables($tags) {
 }
 
 function Invoke-ComposeUp($ctx, $tags, $components) {
-    # sieć ze stosem monitoringu musi istnieć (external w docker-compose.yml)
-    docker network inspect lab10-monitoring *> $null
-    if ($LASTEXITCODE -ne 0) { docker network create lab10-monitoring | Out-Null }
+    # sieci monitoringu muszą istnieć (external w docker-compose.yml i w deploy/monitoring) – po jednej na środowisko
+    foreach ($net in "lab10-monitoring-test", "lab10-monitoring-prod") {
+        docker network inspect $net *> $null
+        if ($LASTEXITCODE -ne 0) { docker network create $net | Out-Null }
+    }
     $PSNativeCommandUseErrorActionPreference = $true
     Set-TagVariables $tags
     $services = @($components | ForEach-Object { $APP_TYPES[$_].Services })

@@ -147,9 +147,12 @@ services:
 
 networks:
   app: {}
-  monitoring:                     # wspólna sieć ze stosem Prometheus/Grafana (deploy/monitoring)
+  # Sieć do odczytu metryk przez Prometheusa – OSOBNA dla każdego środowiska (MONITORING_NETWORK w env/*.env).
+  # Wcześniej była jedna wspólna sieć "lab10-monitoring": kontenery TEST i PROD miały w niej ten sam alias DNS
+  # (np. "orders"), więc payments z TEST trafiał czasem do orders na PROD (wykryte przez smoke-test).
+  monitoring:
     external: true
-    name: lab10-monitoring
+    name: ${MONITORING_NETWORK:?ustaw MONITORING_NETWORK}
 
 volumes:
   monolith-data:

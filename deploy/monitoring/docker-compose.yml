@@ -4,7 +4,7 @@
 #    pushgateway :9096 – tu scripts/deploy.ps1 wysyła informację o każdym wdrożeniu/rollbacku
 #    grafana     :3005 – dashboard "Lab10 – wdrożenia" (dostęp anonimowy tylko do odczytu)
 #
-#  Start:  docker network create lab10-monitoring   (jeśli jeszcze nie istnieje)
+#  Start:  docker network create lab10-monitoring-test; docker network create lab10-monitoring-prod
 #          docker compose -p lab10-monitoring -f deploy/monitoring/docker-compose.yml up -d
 #  Hasło admina Grafany: GRAFANA_ADMIN_PASSWORD w deploy/monitoring/.env (poza gitem)
 # =====================================================================
@@ -20,13 +20,12 @@ services:
       - prometheus-data:/prometheus
     ports: ["9095:9090"]
     restart: unless-stopped
-    networks: [monitoring]
+    networks: [default, mon-test, mon-prod]     # Prometheus widzi aplikacje obu środowisk
 
   pushgateway:
     image: prom/pushgateway:v1.11.0
     ports: ["9096:9091"]
     restart: unless-stopped
-    networks: [monitoring]
 
   grafana:
     image: grafana/grafana:11.4.0
@@ -42,12 +41,15 @@ services:
       - grafana-data:/var/lib/grafana
     ports: ["3005:3000"]
     restart: unless-stopped
-    networks: [monitoring]
 
 networks:
-  monitoring:                       # ta sama sieć, do której dołączają kontenery środowisk TEST/PROD
-    external: true                  # tworzy ją scripts/deploy.ps1 albo: docker network create lab10-monitoring
-    name: lab10-monitoring
+  # sieci środowisk (tworzy je scripts/deploy.ps1 albo: docker network create lab10-monitoring-test / -prod)
+  mon-test:
+    external: true
+    name: lab10-monitoring-test
+  mon-prod:
+    external: true
+    name: lab10-monitoring-prod
 
 volumes:
   prometheus-data:

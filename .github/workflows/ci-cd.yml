@@ -295,7 +295,7 @@ jobs:
           MICROSERVICES_TAG: ${{ steps.tags.outputs.microservices }}
           WEB_TAG: ${{ steps.tags.outputs.web }}
         run: |
-          docker network create lab10-monitoring
+          docker network create lab10-monitoring-ci
           # jednorazowe hasła – środowisko istnieje tylko w czasie tego joba
           export DB_PASSWORD=$(openssl rand -hex 16) RABBITMQ_PASSWORD=$(openssl rand -hex 16)
           $COMPOSE up -d --wait --pull missing

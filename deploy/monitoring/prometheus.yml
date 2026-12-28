@@ -1,5 +1,5 @@
 # Prometheus – co 10 s odczytuje metryki aplikacji z obu środowisk.
-# Adresy = nazwy kontenerów docker compose (<projekt>-<serwis>-1) w sieci lab10-monitoring.
+# Adresy = nazwy kontenerów docker compose (<projekt>-<serwis>-1) w sieciach lab10-monitoring-test / lab10-monitoring-prod.
 global:
   scrape_interval: 10s
   evaluation_interval: 10s
