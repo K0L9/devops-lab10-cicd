@@ -23,7 +23,10 @@ LABEL org.opencontainers.image.title="lab10-${SERVICE}" \
       org.opencontainers.image.revision="${GIT_SHA}"
 WORKDIR /srv
 COPY services/${SERVICE}/requirements.txt /tmp/requirements.txt
-RUN pip install --upgrade "pip>=26.2" && pip install -r /tmp/requirements.txt
+# po instalacji zależności usuwamy pip – w działającym kontenerze nie jest potrzebny,
+# a jego SBOM (pip/_vendor/bom.cdx.json) zawiera setuptools 70.3.0 zgłaszany przez Trivy
+RUN pip install --upgrade "pip>=26.2" && pip install -r /tmp/requirements.txt \
+    && python -m pip uninstall -y -q pip
 COPY services/common ./common
 COPY services/${SERVICE} ./${SERVICE}
 RUN useradd --uid 1000 --create-home app

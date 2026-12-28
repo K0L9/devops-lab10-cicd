@@ -55,9 +55,11 @@ def create_app(config: dict | None = None) -> Flask:
         route = request.url_rule.rule if request.url_rule else "other"
         REQUEST_COUNT.labels(request.method, route, response.status_code).inc()
         if route != "/metrics":
-            # ścieżka pochodzi od użytkownika -> neutralizujemy \r\n (CodeQL py/log-injection)
-            path = request.path.replace("\r", "\\r").replace("\n", "\\n")
-            log.info("%s %s -> %s (%.1f ms)", request.method, path, response.status_code, ms)
+            # metoda i ścieżka pochodzą od klienta -> usuwamy \r\n (CodeQL py/log-injection),
+            # żeby nie dało się dopisać do logu fałszywej linii
+            method = request.method.replace("\r\n", "").replace("\n", "")
+            path = request.path.replace("\r\n", "").replace("\n", "")
+            log.info("%s %s -> %s (%.1f ms)", method, path, response.status_code, ms)
         return response
 
     # W testach jednostkowych nie łączymy się z bazą.
