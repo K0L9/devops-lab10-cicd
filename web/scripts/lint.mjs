@@ -34,6 +34,15 @@ if (!readFileSync("src/app.js", "utf8").includes("escapeHtml")) {
   console.error("BŁĄD  app.js nie używa escapeHtml – ryzyko XSS");
 }
 
+// formularze z danymi osobowymi nie mogą używać GET (bez JS dane trafiłyby do URL – alert ZAP 10024)
+const html = readFileSync("src/index.html", "utf8");
+for (const form of html.match(/<form[^>]*>/g) ?? []) {
+  if (!/method="post"/.test(form)) {
+    errors++;
+    console.error(`BŁĄD  index.html: ${form} – brak method="post"`);
+  }
+}
+
 if (errors) {
   console.error(`\nLint: ${errors} błąd(ów)`);
   process.exit(1);
