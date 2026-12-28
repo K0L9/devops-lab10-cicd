@@ -7,7 +7,7 @@
 
   Bez -Version: z historii wdrożeń wybierana jest ostatnia UDANA wersja inna niż obecna
   (dzięki temu dwa rollbacki z rzędu nie "skaczą" w kółko między dwiema wersjami), z pominięciem
-  wersji, które kiedykolwiek miały wpis o porażce (failed, failed_smoke, rollback_failed).
+  wersji, których ostatni wpis w historii to porażka (failed, failed_smoke, rollback_failed).
   -MarkFailed: obecna wersja jest najpierw oznaczana w historii jako failed_smoke (pipeline robi to,
   gdy wdrożenie przeszło health-check, ale nie przeszło smoke-testów).
   Sam rollback to zwykłe wdrożenie starszego obrazu z GHCR (deploy.ps1 -Reason rollback):
@@ -33,9 +33,12 @@ if ($MarkFailed) {
     }
     $history = Read-History $ctx
 }
-# wersje "spalone" – nigdy nie wracamy do nich automatycznie
-$bad = @($history | Where-Object { $_.result -in "failed", "failed_smoke", "rollback_failed" } |
-         ForEach-Object { "$($_.component)=$($_.version)" })
+# wersje "spalone" – ich OSTATNI wpis w historii to porażka (np. dev.11: success z health-checku,
+# potem failed_smoke). Wersja, która raz padła z innego powodu (np. awaria RabbitMQ przy pierwszym
+# wdrożeniu PROD), a potem wdrożyła się poprawnie, nadal jest dobrym celem rollbacku.
+$bad = @($history | Group-Object { "$($_.component)=$($_.version)" } |
+         Where-Object { ($_.Group | Select-Object -Last 1).result -in "failed", "failed_smoke", "rollback_failed" } |
+         ForEach-Object Name)
 
 $targets = @{}
 foreach ($c in $components) {
