@@ -13,6 +13,10 @@ import psycopg
 
 log = logging.getLogger("app.db")
 
+# False, gdy migracja schematu przy starcie się nie udała -> /health zwraca 503,
+# więc wdrożenie zostanie zatrzymane już na health-checku (wniosek z incydentu dev.11).
+SCHEMA_OK = True
+
 
 def conninfo() -> str:
     """Buduje napis połączenia z wartości w zmiennych środowiskowych."""
@@ -66,12 +70,16 @@ def init_db(retries: int = 10, delay: float = 2.0) -> None:
 
 def migrate() -> None:
     """Migracje schematu wykonywane przy starcie aplikacji."""
+    global SCHEMA_OK
     try:
         with get_connection() as conn:
-            # v1.1: autor notatki
-            conn.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS author TEXT NOT NULL")
+            # v1.1: autor notatki. DEFAULT jest konieczny: ADD COLUMN ... NOT NULL bez wartości
+            # domyślnej działa tylko na pustej tabeli (CI), a na danych z TEST/PROD jest odrzucany.
+            conn.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS author TEXT NOT NULL DEFAULT 'anonim'")
+        SCHEMA_OK = True
         log.info("Migracja: kolumna notes.author gotowa")
     except psycopg.Error as exc:
+        SCHEMA_OK = False
         log.error("Migracja nie powiodła się: %s", exc)
 
 

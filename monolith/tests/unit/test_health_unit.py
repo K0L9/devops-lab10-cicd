@@ -21,7 +21,7 @@ def test_health_ok_when_db_connected(client, monkeypatch):
     # wersja pochodzi z obrazu (APP_VERSION nadawane w pipeline), więc sprawdzamy tylko, że jest
     assert body.pop("version")
     assert body.pop("hostname")
-    assert body == {"status": "ok", "database": "connected", "app_env": "test"}
+    assert body == {"status": "ok", "database": "connected", "schema": "ok", "app_env": "test"}
 
 
 def test_health_503_when_db_down(client, monkeypatch):
@@ -29,6 +29,15 @@ def test_health_503_when_db_down(client, monkeypatch):
     resp = client.get("/health")
     assert resp.status_code == 503
     assert resp.get_json()["database"] == "disconnected"
+
+
+def test_health_503_when_migration_failed(client, monkeypatch):
+    """Nieudana migracja schematu = aplikacja niezdrowa (deploy.ps1 zatrzyma wdrożenie)."""
+    monkeypatch.setattr(db, "check_connection", lambda: True)
+    monkeypatch.setattr(db, "SCHEMA_OK", False)
+    resp = client.get("/health")
+    assert resp.status_code == 503
+    assert resp.get_json()["schema"] == "migration_failed"
 
 
 def test_create_note_requires_text(client):
