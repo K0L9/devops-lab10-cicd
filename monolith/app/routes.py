@@ -57,15 +57,17 @@ def version():
 def health():
     """Status systemu: czy aplikacja żyje i czy ma połączenie z bazą."""
     db_ok = db.check_connection()
+    ok = db_ok and db.SCHEMA_OK
     body = {
-        "status": "ok" if db_ok else "degraded",
+        "status": "ok" if ok else "degraded",
         "database": "connected" if db_ok else "disconnected",
+        "schema": "ok" if db.SCHEMA_OK else "migration_failed",
         "app_env": current_app.config["APP_ENV"],
         "version": current_app.config["APP_VERSION"],
         "hostname": socket.gethostname(),
     }
     # 503 = usługa niedostępna -> healthcheck Dockera oznaczy kontener jako "unhealthy"
-    return jsonify(body), (200 if db_ok else 503)
+    return jsonify(body), (200 if ok else 503)
 
 
 @bp.get("/api/notes")
@@ -79,7 +81,8 @@ def create_note():
     text = str(data.get("text", "")).strip()
     if not text:
         return jsonify({"error": "pole 'text' jest wymagane"}), 400
-    return jsonify(db.add_note(text)), 201
+    author = str(data.get("author", "anonim")).strip()[:50] or "anonim"
+    return jsonify(db.add_note(text, author)), 201
 
 
 @bp.get("/metrics")

@@ -63,7 +63,7 @@ pozostałe zostają w dotychczasowej wersji.
 ./scripts/build.sh 1.0.0-local                       # obrazy + dist/web-dist-1.0.0-local.tar.gz
 ```
 ```powershell
-docker network create lab10-monitoring
+docker network create lab10-monitoring-test; docker network create lab10-monitoring-prod
 $env:DB_PASSWORD = "..."; $env:RABBITMQ_PASSWORD = "..."
 .\scripts\deploy.ps1 -Environment test -LocalImages -Monolith 1.0.0-local -Microservices 1.0.0-local -Web 1.0.0-local
 ```

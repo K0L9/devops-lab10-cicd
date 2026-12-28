@@ -57,6 +57,9 @@ jobs:
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
         id: filter
         with:
+          # base = ta sama gałąź -> porównanie z poprzednim pushem (domyślnie na gałęziach innych niż
+          # main porównywał z main, więc na develop "zmienione" było wszystko, czego nie ma jeszcze w main)
+          base: ${{ github.ref_name }}
           filters: |
             monolith: ["monolith/**"]
             microservices: ["microservices/**"]
@@ -295,7 +298,7 @@ jobs:
           MICROSERVICES_TAG: ${{ steps.tags.outputs.microservices }}
           WEB_TAG: ${{ steps.tags.outputs.web }}
         run: |
-          docker network create lab10-monitoring
+          docker network create lab10-monitoring-ci
           # jednorazowe hasła – środowisko istnieje tylko w czasie tego joba
           export DB_PASSWORD=$(openssl rand -hex 16) RABBITMQ_PASSWORD=$(openssl rand -hex 16)
           $COMPOSE up -d --wait --pull missing
@@ -417,12 +420,16 @@ jobs:
           & $env:RUNNER_TEMP\smoke\Scripts\pip.exe install -q -r tests/integration/requirements.txt
           Set-Location tests
           & $env:RUNNER_TEMP\smoke\Scripts\python.exe -m pytest -q -p no:cacheprovider
-      - name: Rollback po nieudanym smoke-teście
-        if: failure() && steps.smoke.outcome == 'failure'
+      - name: Rollback po nieudanym smoke-teście (tylko typy aplikacji wdrożone w tym przebiegu)
+        if: failure() && steps.smoke.outcome == 'failure' && steps.deploy.outputs.deployed != ''
         env:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
-        run: ./scripts/rollback.ps1 -Environment test -Component all
+          DEPLOYED: ${{ steps.deploy.outputs.deployed }}
+        run: |
+          foreach ($c in $env:DEPLOYED.Split(",")) {
+              ./scripts/rollback.ps1 -Environment test -Component $c -MarkFailed
+          }
       - name: Stan środowiska
         if: always()
         run: ./scripts/status.ps1 -Environment test
