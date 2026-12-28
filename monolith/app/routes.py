@@ -79,7 +79,8 @@ def create_note():
     text = str(data.get("text", "")).strip()
     if not text:
         return jsonify({"error": "pole 'text' jest wymagane"}), 400
-    return jsonify(db.add_note(text)), 201
+    author = str(data.get("author", "anonim")).strip()[:50] or "anonim"
+    return jsonify(db.add_note(text, author)), 201
 
 
 @bp.get("/metrics")

@@ -56,6 +56,7 @@ def init_db(retries: int = 10, delay: float = 2.0) -> None:
                     """
                 )
             log.info("Baza gotowa (tabela notes istnieje)")
+            migrate()
             return
         except psycopg.Error as exc:
             log.warning("Próba %d/%d – baza niedostępna: %s", attempt, retries, exc)
@@ -63,18 +64,29 @@ def init_db(retries: int = 10, delay: float = 2.0) -> None:
     log.error("Nie udało się połączyć z bazą – /health zwróci 503")
 
 
-def add_note(text: str) -> dict:
+def migrate() -> None:
+    """Migracje schematu wykonywane przy starcie aplikacji."""
+    try:
+        with get_connection() as conn:
+            # v1.1: autor notatki
+            conn.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS author TEXT NOT NULL")
+        log.info("Migracja: kolumna notes.author gotowa")
+    except psycopg.Error as exc:
+        log.error("Migracja nie powiodła się: %s", exc)
+
+
+def add_note(text: str, author: str = "anonim") -> dict:
     with get_connection() as conn:
         row = conn.execute(
-            "INSERT INTO notes (text) VALUES (%s) RETURNING id, text, created_at",
-            (text,),
+            "INSERT INTO notes (text, author) VALUES (%s, %s) RETURNING id, text, author, created_at",
+            (text, author),
         ).fetchone()
-    return {"id": row[0], "text": row[1], "created_at": row[2].isoformat()}
+    return {"id": row[0], "text": row[1], "author": row[2], "created_at": row[3].isoformat()}
 
 
 def list_notes() -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, text, created_at FROM notes ORDER BY id"
+            "SELECT id, text, author, created_at FROM notes ORDER BY id"
         ).fetchall()
-    return [{"id": r[0], "text": r[1], "created_at": r[2].isoformat()} for r in rows]
+    return [{"id": r[0], "text": r[1], "author": r[2], "created_at": r[3].isoformat()} for r in rows]

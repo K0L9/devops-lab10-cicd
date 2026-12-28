@@ -417,12 +417,16 @@ jobs:
           & $env:RUNNER_TEMP\smoke\Scripts\pip.exe install -q -r tests/integration/requirements.txt
           Set-Location tests
           & $env:RUNNER_TEMP\smoke\Scripts\python.exe -m pytest -q -p no:cacheprovider
-      - name: Rollback po nieudanym smoke-teście
-        if: failure() && steps.smoke.outcome == 'failure'
+      - name: Rollback po nieudanym smoke-teście (tylko typy aplikacji wdrożone w tym przebiegu)
+        if: failure() && steps.smoke.outcome == 'failure' && steps.deploy.outputs.deployed != ''
         env:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
-        run: ./scripts/rollback.ps1 -Environment test -Component all
+          DEPLOYED: ${{ steps.deploy.outputs.deployed }}
+        run: |
+          foreach ($c in $env:DEPLOYED.Split(",")) {
+              ./scripts/rollback.ps1 -Environment test -Component $c
+          }
       - name: Stan środowiska
         if: always()
         run: ./scripts/status.ps1 -Environment test
