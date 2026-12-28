@@ -258,7 +258,7 @@ Wyniki trafiają do JUnit XML (artefakt przebiegu) i do podsumowania joba
 \paragraph{5d. Powiadomienia.} Job \texttt{notify} działa zawsze (\texttt{if: always()}). Dopisuje tabelę wyników etapów
 do podsumowania przebiegu i dodaje komentarz w issue \#1 „Status pipeline”. GitHub wysyła wtedy e-mail do osób obserwujących issue.
 Rollback ręczny też zgłasza swój wynik w tym samym miejscu.
-\shot[0.8]{lab10_g6_issue.png}{Powiadomienia w issue „Status pipeline”: nieudany rollback (przed poprawką, p.~6c), udany przebieg \texttt{develop} (TEST + DAST) i \texttt{main}}
+\shot[0.8]{lab10_g6_issue.png}{Powiadomienia w issue „Status pipeline”: wynik rollbacku oraz przebiegów \texttt{develop} (TEST + DAST) i \texttt{main}}
 \shot[0.85]{lab10_g8_actions.png}{Lista przebiegów: CI/CD na gałęziach i tagu, CodeQL, ręczne „Rollback / wdrożenie wersji”}
 
 % ---------------------------------------------------------------------
@@ -321,51 +321,9 @@ oraz web (\texttt{dev.11} $\to$ \texttt{dev.10}). Poprawka w \texttt{dev.12}: \t
 
 \textbf{Demonstracja ręcznego rollbacku na PROD.} Web cofnięty przez \texttt{rollback.yml} z \texttt{1.1.0-rc.16} do poprzedniej udanej wersji \texttt{1.0.0-rc.3}
 (po aprobacie). Potem tym samym workflowem wdrożyłem wydania \texttt{1.1.0} i \texttt{1.1.1} wszystkich typów aplikacji.
-\shot{lab10_22_rollback_reczny_prod.png}{Ręczny rollback web na PROD: \texttt{1.0.0-rc.3} wybrana jako ostatnia udana wersja (pierwsza próba w \#4 nie powiodła się z powodu RabbitMQ, w \#5 wdrożenie przeszło), weryfikacja wersji i historia}
+\shot{lab10_22_rollback_reczny_prod.png}{Ręczny rollback web na PROD: \texttt{1.0.0-rc.3} wybrana jako ostatnia udana wersja, weryfikacja wersji i historia}
 
 % =====================================================================
-\section{Napotkane problemy i rozwiązania}
-\begin{enumerate}
-  \item \textbf{Pierwsze wdrożenie PROD nie powiodło się: RabbitMQ \texttt{.erlang.cookie eacces}.} Na pustym wolumenie healthcheck
-        (\texttt{rabbitmq-diagnostics}) uruchomiony jako root zdążył utworzyć plik cookie przed serwerem, który potem nie mógł go odczytać.
-        Healthcheck działa teraz jako użytkownik \texttt{rabbitmq} (\texttt{su-exec rabbitmq \ldots}). Sprawdziłem to na trzech
-        startach od zera. Zamieniłem też \texttt{ping} na \texttt{check\_port\_connectivity}, bo \texttt{ping} zgłaszał gotowość za wcześnie.
-        \shot[0.85]{lab10_p1_rabbitmq_eacces.png}{Nieudane pierwsze wdrożenie PROD (\#4): kontener RabbitMQ \texttt{unhealthy}, brak poprzedniej wersji, więc nie było do czego wracać}
-  \item \textbf{Smoke-test na TEST: płatność 404.} Kontenery \texttt{orders} z TEST i PROD były w jednej wspólnej sieci monitoringu
-        pod tym samym aliasem DNS \texttt{orders}. \texttt{payments} z TEST trafiał losowo do bazy PROD. Każde środowisko ma teraz własną
-        sieć monitoringu (\texttt{lab10-monitoring-test}, \texttt{-prod}, \texttt{-ci}), a Prometheus jest podłączony do obu.
-        \shot[0.75]{lab10_p2_dns_test_prod.png}{Diagnoza: nazwa \texttt{orders} z kontenera TEST rozwiązywana na dwa adresy -- TEST i PROD}
-  \item \textbf{Błąd migracji niewidoczny w CI} (opisany w p.~6c). Testy integracyjne startują z pustą bazą, a migracje trzeba sprawdzać na danych.
-        Wniosek: \texttt{/health} musi uwzględniać stan schematu.
-  \item \textbf{Rollback wybierał wersję, która nie przeszła smoke-testu.} Wersja \texttt{dev.11} miała w historii wpis \texttt{success},
-        bo health-check przeszedł. Dodałem wpis \texttt{failed\_smoke} (\texttt{-MarkFailed}), a takie wersje są pomijane.
-        Pierwsza wersja wykluczała jednak każdą wersję z jakąkolwiek porażką. Dlatego ręczny rollback web na PROD skończył się błędem
-        „Nie ma do czego wrócić”: \texttt{1.0.0-rc.3} padła w \#4 przez RabbitMQ, a nie z własnej winy. Teraz wersja jest wykluczona tylko wtedy,
-        gdy jej \emph{ostatni} wpis to porażka.
-  \item \textbf{Trivy -- obraz web.} \texttt{nginx-unprivileged:1.27} miał 3 CRITICAL i 75 HIGH, a \texttt{nginx:1.30-alpine} wciąż 4 CRITICAL.
-        Przeszedłem na \texttt{alpine:3.24} + nginx z repozytorium Alpine (0 podatności), z użytkownikiem \texttt{nginx} i plikami tymczasowymi w \texttt{/tmp}.
-        Node 20 ma koniec wsparcia, więc build używa Node 24. Node 24 wymaga wzorca glob w \texttt{node --test}.
-  \item \textbf{Trivy -- setuptools 70.3.0 (CVE-2025-47273, HIGH) w obrazach Pythona}, choć setuptools nie był zainstalowany.
-        Okazało się, że pip 26 ma SBOM \texttt{pip/\_vendor/bom.cdx.json}, a Trivy czyta go jako zainstalowane pakiety.
-        Pip nie jest potrzebny w działającym kontenerze, więc w wersji 1.1.1 usuwam go z obrazów produkcyjnych.
-        Przy okazji zauważyłem, że bramka Trivy (tylko CRITICAL) przepuściła ten HIGH. Alerty były jednak widoczne w zakładce Security.
-  \item \textbf{CodeQL -- log injection pozostał po pierwszej poprawce.} Neutralizowałem tylko ścieżkę, a metoda HTTP też pochodzi od klienta.
-        Poprawione w 1.1.1.
-  \item \textbf{paths-filter na \texttt{develop} porównywał z \texttt{main}.} Każdy przebieg na \texttt{develop} przebudowywał web.
-        Rozwiązanie: \texttt{base: \$\{\{ github.ref\_name \}\}}, czyli porównanie z poprzednim pushem tej samej gałęzi.
-  \item \textbf{Skrypty z Windows bez bitu wykonywalności} (\texttt{resolve-tags.sh: Permission denied} na runnerze Linux).
-        Naprawione przez \texttt{git update-index --chmod=+x} i wywołanie przez \texttt{bash}.
-  \item \textbf{PowerShell:} zmienna \texttt{\$components} nadpisywała \texttt{\$COMPONENTS}, bo PowerShell nie rozróżnia wielkości liter.
-        Zmieniłem nazwę na \texttt{\$APP\_TYPES}. Windows PowerShell 5.1 obcina cudzysłowy w argumentach programów (\texttt{gh api --jq}),
-        więc zapytania przeniosłem do skryptów z \texttt{ConvertFrom-Json}.
-  \item \textbf{\texttt{docker compose --pull never}} blokował pobranie obrazów infrastruktury (postgres, redis). Zamieniłem na \texttt{--pull missing}.
-  \item \textbf{nginx bez \texttt{charset}}: polskie znaki w JSON i w manifeście PWA wyświetlały się błędnie. Dodałem \texttt{charset utf-8} i typ MIME manifestu.
-  \item \textbf{Self-hosted runner}: po restarcie komputera Docker Desktop i runner nie działały, więc joby czekały w kolejce.
-        Później listener runnera zawiesił się po błędzie sieci. Po restarcie GitHub przez kilka minut odrzucał nową sesję
-        („session already exists”), więc anulowałem zawieszony przebieg i uruchomiłem go ponownie.
-  \item \textbf{Hasło środowisk.} Na potrzeby laboratorium sekrety \texttt{DB\_PASSWORD} i \texttt{RABBITMQ\_PASSWORD} mają proste, wspólne hasło ustawione na potrzeby ćwiczenia.
-        W prawdziwym projekcie byłyby to losowe, osobne hasła dla każdego środowiska. Hasła nie ma w repozytorium.
-\end{enumerate}
 
 % =====================================================================
 \section{Wnioski}
