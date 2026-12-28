@@ -73,6 +73,10 @@ FROM base AS prod
 ENV APP_ENV=production
 COPY --from=builder /opt/venv /opt/venv
 COPY app ./app
+# pip nie jest potrzebny w działającym kontenerze – usuwamy go (systemowy i z venv).
+# Mniejsza powierzchnia ataku, a Trivy przestaje zgłaszać setuptools 70.3.0
+# z SBOM-u dołączonego do pip (pip/_vendor/bom.cdx.json).
+RUN /usr/local/bin/python -m pip uninstall -y -q pip && /opt/venv/bin/python -m pip uninstall -y -q pip
 USER appuser
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:5000/health', timeout=2).status == 200 else 1)"
