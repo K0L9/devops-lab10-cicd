@@ -1,10 +1,10 @@
-% Sprawozdanie – DevOps, Laboratorium 10 (Pełny proces CI/CD). Kompilacja: pdflatex x2
+% Sprawozdanie - DevOps, Laboratorium 10 (Budowanie, dostarczanie i wdrażanie). Kompilacja: pdflatex x2
 \documentclass[11pt,a4paper]{article}
 \usepackage{../../tools/latex/devops-raport}
 \graphicspath{{../screenshots/}}
 
 \labnum{10}
-\labtopic{Pełny proces CI/CD\\[4pt] GitHub Actions, GHCR, monolit, mikroserwisy i aplikacja web}
+\labtopic{Konfiguracje umożliwiające budowanie,\\[4pt] dostarczanie i wdrażanie\\[4pt] różnych typów aplikacji}
 \labdate{28 grudnia 2026}
 \labrepo{https://github.com/K0L9/devops-lab10-cicd}{github.com/K0L9/devops-lab10-cicd}
 
@@ -49,7 +49,7 @@ Repozytorium & \repolink \\
 % =====================================================================
 \section{Realizacja}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{System kontroli wersji (punkt 1)}
 
 \paragraph{1a. System kontroli wersji.} Użyłem Gita i GitHuba. Do wdrożeń używałem gałęzi w uproszczonym Gitflow (jak w Lab2):
@@ -78,7 +78,7 @@ VERSION, CHANGELOG.md, ruff.toml
 \end{lstlisting}
 \shot[0.85]{lab10_g1_repo.png}{Repozytorium na GitHubie: katalogi typów aplikacji, 3 gałęzie, wydanie v1.1.0}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{Proces budowania (punkt 2)}
 
 \paragraph{2a. Proces budowania.} Każdy typ aplikacji budowany jest do obrazu Dockera:
@@ -90,14 +90,18 @@ VERSION, CHANGELOG.md, ruff.toml
   \item \textbf{web}: etap \texttt{node:24-alpine} uruchamia lint, testy i \texttt{build.mjs}, który wstawia wersję i commit do plików.
         Obraz końcowy to \texttt{alpine:3.24} z nginx (27\,MB), który jest jednocześnie bramą API (\texttt{/api/monolith}, \texttt{/api/orders}, \ldots).
 \end{itemize}
-W każdym obrazie są wersja i commit (\texttt{ARG APP\_VERSION}, \texttt{GIT\_SHA}, etykieta
-\texttt{org.opencontainers.\allowbreak image.version}).
+Polecenie wymienia także aplikacje mobilne. Ten typ reprezentuje aplikacja \texttt{web}, przygotowana jako PWA (Progressive Web App):
+ma manifest i service worker, więc przeglądarka może ją zainstalować jak zwykłą aplikację, a jej statyczne pliki działają offline.
+Osobnej aplikacji natywnej (np. pliku \texttt{.apk}) nie budowałem. Instalacja na telefonie wymagałaby udostępnienia panelu przez HTTPS.
+
+W każdym obrazie są wersja i commit (argumenty \texttt{APP\_VERSION} i \texttt{GIT\_SHA} oraz etykieta
+\path{org.opencontainers.image.version}).
 Każda aplikacja zwraca je w \texttt{/health} lub \texttt{/version}, więc po wdrożeniu da się sprawdzić, co naprawdę działa.
 
 \paragraph{2b. Skrypt budowania.} \texttt{scripts/build.sh} buduje lokalnie te same obrazy co pipeline,
 z tymi samymi argumentami (\texttt{./scripts/build.sh 1.1.1 monolith web}). W pipeline budowanie robi job \texttt{build}
 (macierz 5 obrazów, \texttt{docker/build-push-action} z cache GitHub Actions). Wersja wynika z pliku \texttt{VERSION} i typu referencji:
-\begin{lstlisting}[language=bash,caption={\texttt{ci-cd.yml} -- wyznaczanie wersji (semver)}]
+\begin{lstlisting}[language=bash,caption={\texttt{ci-cd.yml} - wyznaczanie wersji (semver)}]
 base=$(cat VERSION)                      # np. 1.1.1
 case "$GITHUB_REF" in
   refs/tags/v*)       v="${GITHUB_REF_NAME#v}" ;;                   # 1.1.1
@@ -115,14 +119,14 @@ esac
         i \texttt{lab10-deploy-X.Y.Z.tar.gz} (compose, pliki env i skrypty wdrożeniowe).
 \end{itemize}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{Repozytorium artefaktów (punkt 3)}
 
 \paragraph{3a. Repozytorium artefaktów.} Wybrałem \textbf{GitHub Container Registry} (GitHub Packages). Jest zintegrowany z repozytorium,
 a pipeline loguje się wbudowanym \texttt{GITHUB\_TOKEN}, więc nie trzeba przechowywać dodatkowych haseł. Pakiety są publiczne.
 
 \paragraph{3b. Wersjonowanie i publikacja.} \texttt{docker/metadata-action} nadaje każdemu obrazowi kilka tagów:
-\begin{lstlisting}[language=yaml,caption={\texttt{ci-cd.yml} -- tagi obrazów}]
+\begin{lstlisting}[language=yaml,caption={\texttt{ci-cd.yml} - tagi obrazów}]
 tags: |
   type=raw,value=${{ needs.prepare.outputs.version }}   # 1.1.1-rc.23 / 1.1.1
   type=sha,prefix=sha-                                   # sha-fd471cc (commit)
@@ -135,7 +139,7 @@ tags: |
 Tag gałęzi (\texttt{develop}, \texttt{main}) wskazuje zawsze ostatni obraz z tej gałęzi. Tag wersji jest niezmienny i to jego używa wdrożenie.
 \texttt{latest} dostaje tylko oficjalne wydanie z tagu, nigdy build z gałęzi.
 
-\shot[0.8]{lab10_g3_ghcr_wersje.png}{GHCR: wersje obrazu \texttt{monolith} -- wydanie \texttt{1.1.0}/\texttt{1.1}/\texttt{latest}, kandydaci \texttt{rc}, buildy \texttt{dev} i z pull requesta}
+\shot[0.8]{lab10_g3_ghcr_wersje.png}{GHCR: wersje obrazu \texttt{monolith} - wydanie \texttt{1.1.0}/\texttt{1.1}/\texttt{latest}, kandydaci \texttt{rc}, buildy \texttt{dev} i z pull requesta}
 \shot[0.8]{lab10_g5_release.png}{GitHub Release v1.1.0 utworzony przez pipeline: lista obrazów z wersją i zmiany z pull requestów}
 
 \paragraph{3c. Pobieranie artefaktów w kolejnych etapach.} Żaden etap po \texttt{build} nie buduje obrazów ponownie.
@@ -143,7 +147,7 @@ Testy integracyjne, Trivy i wdrożenia pobierają \textbf{ten sam obraz} z GHCR 
 Tak testowany jest dokładnie ten artefakt, który potem trafia na produkcję.
 Jeśli w commicie zmienił się np. tylko \texttt{web}, \texttt{resolve-tags.sh} dobiera dla pozostałych typów ostatnią wersję
 z rejestru (tag gałęzi, potem \texttt{develop}, potem \texttt{main}) i odczytuje ją z etykiety obrazu:
-\begin{lstlisting}[language=bash,caption={\texttt{scripts/resolve-tags.sh} -- wersja dla niezmienionego typu aplikacji}]
+\begin{lstlisting}[language=bash,caption={\texttt{scripts/resolve-tags.sh} - wersja dla niezmienionego typu aplikacji}]
 resolve() {   # resolve <obraz> <zmieniony?>
   local image=$1 changed=$2 ref
   if [[ "$changed" == "true" ]]; then echo "$VERSION"; return; fi
@@ -157,7 +161,7 @@ resolve() {   # resolve <obraz> <zmieniony?>
 }
 \end{lstlisting}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{Wdrożenie (punkt 4)}
 
 \paragraph{4a. Aplikacja monolityczna.} Monolit (Flask + gunicorn) z własną bazą PostgreSQL. Przy starcie wykonuje migrację schematu
@@ -176,36 +180,36 @@ Kod pochodzi z Lab3, bez Kafki. Każdy serwis jest osobnym obrazem i kontenerem,
 \paragraph{4c. Środowiska testowe i produkcyjne.} Oba środowiska działają na moim komputerze jako osobne projekty compose
 (\texttt{lab10-test}, \texttt{lab10-prod}) z osobnymi bazami, wolumenami, sieciami i portami. Wdraża je self-hosted runner.
 \begin{table}[H]\centering
-{\small\begin{tabular}{llll}
+{\footnotesize\setlength{\tabcolsep}{4pt}\begin{tabular}{llll}
 \toprule
 & \textbf{TEST} & \textbf{PROD} & \textbf{CI (testy integracyjne)} \\
 \midrule
 Wyzwalacz & push \texttt{develop} & push \texttt{main} & każdy przebieg \\
-Środowisko GitHub & \texttt{test} & \texttt{production} (aprobata, \texttt{main}) & -- \\
+Środowisko GitHub & \texttt{test} & \texttt{production} (aprobata, \texttt{main}) & - \\
 Port & 8110 & 8120 & 8130 \\
 Plik & \texttt{env/test.env} & \texttt{env/prod.env} & \texttt{env/ci.env} \\
-Cache TTL & 60\,s & 300\,s & -- \\
-Po wdrożeniu & smoke-test + DAST (ZAP) & smoke-test & -- \\
+Cache TTL & 60\,s & 300\,s & - \\
+Po wdrożeniu & smoke-test + DAST (ZAP) & smoke-test & - \\
 \bottomrule
 \end{tabular}}
 \caption{Środowiska}
 \end{table}
-\shot[0.75]{lab10_g9_security_env.png}{Środowiska GitHub: \texttt{production} z wymaganą aprobatą (K0L9) i ograniczeniem do gałęzi \texttt{main}; \texttt{test} bez ochrony. Na górze alerty code scanning -- wszystkie naprawione}
+\shot[0.75]{lab10_g9_security_env.png}{Środowiska GitHub: \texttt{production} z wymaganą aprobatą (K0L9) i ograniczeniem do gałęzi \texttt{main}; \texttt{test} bez ochrony. Na górze alerty code scanning - wszystkie naprawione}
 
 \paragraph{4d. Wdrożenie automatyczne i ręczne.}
 \begin{itemize}
   \item \textbf{Automatyczne}: push do \texttt{develop} od razu wdraża zmienione typy aplikacji na TEST.
   \item \textbf{Półautomatyczne z ręczną aprobatą}: push do \texttt{main} zatrzymuje job \texttt{deploy-prod}, aż osoba z listy
-        \emph{required reviewers} zatwierdzi wdrożenie na środowisko \texttt{production}.
-  \item \textbf{Ręczne}: workflow \texttt{rollback.yml} (przycisk \emph{Run workflow}) wdraża wskazaną wersję wybranego typu aplikacji
+        required reviewers zatwierdzi wdrożenie na środowisko \texttt{production}.
+  \item \textbf{Ręczne}: workflow \texttt{rollback.yml} (przycisk Run workflow) wdraża wskazaną wersję wybranego typu aplikacji
         na wybrane środowisko. Do tego \texttt{ci-cd.yml} z \texttt{workflow\_dispatch} (\texttt{environment: test|prod}) oraz
         lokalnie \texttt{pwsh scripts/deploy.ps1 -Environment test -Monolith 1.1.1}.
 \end{itemize}
 \shot[0.85]{lab10_12_prod_czeka_na_aprobate.png}{Przebieg na \texttt{main}: build, testy i Trivy zakończone, \texttt{Deploy → PROD} czeka na aprobatę („production requires an approval”)}
-\shot[0.75]{lab10_13_aprobata_prod.png}{Zatwierdzenie oczekującego wdrożenia przez API GitHuba (\texttt{pending\_deployments}) -- odpowiednik przycisku \emph{Approve and deploy}}
+\shot[0.75]{lab10_13_aprobata_prod.png}{Zatwierdzenie oczekującego wdrożenia przez API GitHuba (\texttt{pending\_deployments}) - odpowiednik przycisku Approve and deploy}
 \shot{lab10_14_deploy_prod_log.png}{Log wdrożenia na PROD (\texttt{deploy.ps1}): pull obrazów z GHCR, health-check kontenerów, weryfikacja wersji przez bramę, 45\,s obserwacji (60 sprawdzeń, 0 błędów)}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{Pipeline CI/CD (punkt 5)}
 
 \paragraph{5a. Pełny pipeline.} \texttt{.github/workflows/ci-cd.yml} składa się z jobów:
@@ -232,7 +236,7 @@ Tag wersji i ręczne uruchomienie budują wszystko. Od gałęzi zależy, co się
 \toprule
 \textbf{Gałąź / zdarzenie} & \textbf{Akcje} \\
 \midrule
-\texttt{feature/*}, pull request & lint, SAST, testy jednostkowe, build obrazów (\texttt{X.Y.Z-prN.M}), testy integracyjne, Trivy -- bez wdrożenia \\
+\texttt{feature/*}, pull request & lint, SAST, testy jednostkowe, build obrazów (\texttt{X.Y.Z-prN.M}), testy integracyjne, Trivy - bez wdrożenia \\
 \texttt{develop} & to samo + automatyczne wdrożenie na TEST, smoke-test, DAST (ZAP) \\
 \texttt{main} & to samo + wdrożenie na PROD po ręcznej aprobacie (wersja \texttt{X.Y.Z-rc.N}) \\
 tag \texttt{vX.Y.Z} & build wszystkich obrazów z wersją \texttt{X.Y.Z}, \texttt{X.Y}, \texttt{latest} + GitHub Release \\
@@ -244,9 +248,9 @@ tag \texttt{vX.Y.Z} & build wszystkich obrazów z wersją \texttt{X.Y.Z}, \textt
 
 \paragraph{5c. Testy jednostkowe i integracyjne.}
 \begin{itemize}
-  \item \textbf{jednostkowe} (bez bazy i kolejek, na atrapach): monolit -- pytest (7 testów, m.in. \texttt{/health} = 503 przy błędzie migracji),
-        mikroserwisy -- pytest z \texttt{FakeRedis}/\texttt{FakeDb} (16 testów: cache hit/miss, zdarzenia, płatności),
-        web -- \texttt{node --test} (13 testów funkcji \texttt{lib.js}, np. escapowanie HTML).
+  \item \textbf{jednostkowe} (bez bazy i kolejek, na atrapach): monolit - pytest (7 testów, m.in. \texttt{/health} = 503 przy błędzie migracji),
+        mikroserwisy - pytest z \texttt{FakeRedis}/\texttt{FakeDb} (16 testów: cache hit/miss, zdarzenia, płatności),
+        web - \texttt{node -{}-test} (13 testów funkcji \texttt{lib.js}, np. escapowanie HTML).
   \item \textbf{integracyjne}: \texttt{tests/integration/test\_system.py} (12 testów) uruchamiane na całym systemie
         z obrazów pobranych z GHCR (projekt \texttt{lab10-ci}, port 8130). Testy przechodzą przez bramę nginx:
         wersje komponentów, zapis i odczyt notatki, zamówienie $\to$ płatność $\to$ status \texttt{paid}, cache \texttt{X-Cache: HIT},
@@ -261,7 +265,7 @@ Rollback ręczny też zgłasza swój wynik w tym samym miejscu.
 \shot[0.8]{lab10_g6_issue.png}{Powiadomienia w issue „Status pipeline”: wynik rollbacku oraz przebiegów \texttt{develop} (TEST + DAST) i \texttt{main}}
 \shot[0.85]{lab10_g8_actions.png}{Lista przebiegów: CI/CD na gałęziach i tagu, CodeQL, ręczne „Rollback / wdrożenie wersji”}
 
-% ---------------------------------------------------------------------
+% -----------------------
 \subsection{Bezpieczeństwo, monitoring i rollback (punkt 6)}
 
 \paragraph{6a. SAST i DAST.}
@@ -273,7 +277,7 @@ Rollback ręczny też zgłasza swój wynik w tym samym miejscu.
   \item \textbf{OWASP ZAP baseline} (DAST) na działającym środowisku TEST po każdym wdrożeniu. Reguły w \texttt{.github/zap-rules.tsv}:
         brak nagłówków bezpieczeństwa i ujawnienie wersji serwera to błąd (\texttt{FAIL}), a kilka reguł informacyjnych jest ignorowanych.
 \end{itemize}
-Narzędzia znalazły realne problemy i każdy z nich poprawiłem w kodzie:
+Wyniki skanów i wprowadzone na ich podstawie zmiany:
 \begin{itemize}
   \item Bandit: B608, czyli SQL sklejany f-stringiem, zastąpiony stałymi zapytaniami z parametrami. B104 (nasłuch na \texttt{0.0.0.0})
         jest uzasadniony w kontenerze, więc oznaczyłem go \texttt{\# nosec B104} z komentarzem.
@@ -284,14 +288,14 @@ Narzędzia znalazły realne problemy i każdy z nich poprawiłem w kodzie:
   \item ZAP: alert 10024 (dane osobowe w URL), bo formularze wysyłały dane metodą GET. Zmieniłem je na POST, a lint frontendu
         tego pilnuje (PR \#2).
 \end{itemize}
-W efekcie zakładka Security ma 287 alertów, wszystkie w stanie \emph{fixed} (rys.~\ref{fig:lab10_g9_security_env.png}).
+W efekcie zakładka Security ma 287 alertów, wszystkie w stanie fixed (rys.~\ref{fig:lab10_g9_security_env.png}).
 \shot[0.85]{lab10_05_bandit_przed.png}{Bandit przed poprawkami: trzy B608 (SQL sklejany z tekstu) w \texttt{orders} i dwa B104}
 \shot[0.8]{lab10_17_zap_raport.png}{Raport OWASP ZAP baseline dla TEST: 0 alertów High/Medium/Low, tylko informacyjne}
 
 \paragraph{6b. Monitorowanie procesu wdrażania.} Monitorowanie działa na trzech poziomach:
 \begin{enumerate}
   \item \textbf{w trakcie wdrożenia} (\texttt{deploy.ps1}): czekanie na \texttt{healthy} w Dockerze; sprawdzenie przez bramę, czy działa
-        \emph{oczekiwana} wersja każdego komponentu; potem 30--45\,s obserwacji \texttt{/health} wszystkich komponentów co 3\,s.
+        oczekiwana wersja każdego komponentu; potem 30-45\,s obserwacji \texttt{/health} wszystkich komponentów co 3\,s.
         Każdy błąd w tym czasie oznacza nieudane wdrożenie.
   \item \textbf{historia i stan}: \texttt{\$HOME/.lab10/<env>.json} (wersja obecna i poprzednia) oraz \texttt{<env>-history.csv} (każde wdrożenie
         z wynikiem, powodem i czasem). Pokazuje je \texttt{scripts/status.ps1}.
@@ -299,7 +303,7 @@ W efekcie zakładka Security ma 287 alertów, wszystkie w stanie \emph{fixed} (r
         \texttt{deploy.ps1} wysyła do Pushgateway wynik i czas każdego wdrożenia. Alerty w \texttt{alerts.yml}:
         \texttt{SerwisNiedostepny}, \texttt{NieudaneWdrozenie}, \texttt{DuzoBledow5xx}.
 \end{enumerate}
-\shot{lab10_23_grafana.png}{Dashboard Grafany „Lab10 – wdrożenia i aplikacje”: dostępność komponentów TEST/PROD, działające wersje, ostatnie wdrożenia z Pushgateway, ruch HTTP}
+\shot{lab10_23_grafana.png}{Dashboard Grafany „Lab10 - wdrożenia i aplikacje”: dostępność komponentów TEST/PROD, działające wersje, ostatnie wdrożenia z Pushgateway, ruch HTTP}
 \shot[0.85]{lab10_g10_status_prod.png}{\texttt{status.ps1 -Environment prod}: wersja obecna i poprzednia, kontenery i historia wdrożeń (pipeline i ręczne wdrożenia wersji 1.1.0 i 1.1.1)}
 
 \paragraph{6c. Rollback dla każdego typu aplikacji.} Rollback działa per typ aplikacji (\texttt{monolith}, \texttt{microservices}, \texttt{web}),
@@ -328,14 +332,14 @@ oraz web (\texttt{dev.11} $\to$ \texttt{dev.10}). Poprawka w \texttt{dev.12}: \t
 % =====================================================================
 \section{Wnioski}
 \begin{itemize}
-  \item Zasada \emph{build once, deploy many} sprawdziła się: obraz budowany jest raz, trafia do GHCR, a testy, skany i oba środowiska
+  \item Zasada build once, deploy many sprawdziła się: obraz budowany jest raz, trafia do GHCR, a testy, skany i oba środowiska
         używają tego samego artefaktu. Tag wersji i commit w obrazie pozwalają w każdej chwili sprawdzić, co działa na środowisku.
   \item Wykrywanie zmienionych katalogów pozwala trzymać monolit, mikroserwisy i web w jednym repozytorium, ale budować i wdrażać tylko to,
         co się zmieniło. Przebieg z samą zmianą frontendu trwał kilka minut zamiast kilkunastu.
   \item Health-check kontenera to za mało. Wdrożenie \texttt{dev.11} było „zdrowe”, a mimo to nie działało. Dopiero smoke-test na prawdziwych
         danych i automatyczny rollback ochroniły środowisko. Historia wdrożeń musi też pamiętać, które wersje są złe.
-  \item Narzędzia bezpieczeństwa znalazły realne problemy na każdym poziomie: kod (Bandit, CodeQL), obraz (Trivy) i działająca aplikacja (ZAP).
-        Każde z nich wymagało zmiany w kodzie lub obrazie, a nie tylko wyciszenia. Bramka „tylko CRITICAL” bywa za łagodna,
+  \item Narzędzia bezpieczeństwa uzupełniają się, bo każde sprawdza inny poziom: kod (Bandit, CodeQL), obraz (Trivy) i działającą aplikację (ZAP).
+        Bramka „tylko CRITICAL” bywa za łagodna,
         więc wyniki z zakładki Security trzeba przeglądać.
   \item Ręczna aprobata przy wdrożeniu na produkcję, ograniczenie środowiska \texttt{production} do gałęzi \texttt{main} i sekrety per środowisko
         to proste zabezpieczenia, które GitHub daje od ręki.
